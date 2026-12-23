@@ -43,6 +43,7 @@ import {
   tag,
   textFieldStyle,
 } from '@expo/ui/swift-ui/modifiers';
+import { router } from 'expo-router';
 import { useState, type PropsWithChildren } from 'react';
 import { StyleSheet } from 'react-native';
 
@@ -63,6 +64,7 @@ const CHART_FRAME = frame({ height: 200 });
 export function ComponentGallery() {
   return (
     <BentoGrid>
+      <NotesCard />
       <ValueCards />
       <PickerCards />
       <DateColorCard />
@@ -93,6 +95,20 @@ function NativeCentered({ children }: PropsWithChildren) {
     <Host matchContents style={styles.center}>
       {children}
     </Host>
+  );
+}
+
+function NotesCard() {
+  return (
+    <BentoCard title="📝 Notes" wide={6}>
+      <Native>
+        <Button
+          label="Open notes"
+          onPress={() => router.push('/notes')}
+          modifiers={[buttonStyle('borderedProminent')]}
+        />
+      </Native>
+    </BentoCard>
   );
 }
 
