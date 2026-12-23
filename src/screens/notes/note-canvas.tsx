@@ -12,6 +12,7 @@ import { useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { useTheme } from '@/hooks/use-theme';
+import { LiveTextLayer } from '@/screens/notes/handwriting';
 import { Strokes } from '@/screens/notes/strokes';
 
 type NoteCanvasProps = {
@@ -82,7 +83,9 @@ export function NoteCanvas({ strokes, onStrokeEnd }: NoteCanvasProps) {
   return (
     <GestureDetector gesture={gesture}>
       <View style={styles.canvas}>
-        <Canvas style={styles.canvas}>
+        {process.env.EXPO_OS === 'ios' && strokes.length > 0 && <LiveTextLayer strokes={strokes} />}
+        {/* Fingers reach Live Text underneath. The parent gesture still captures Pencil input. */}
+        <Canvas style={styles.canvas} pointerEvents="none">
           <Strokes strokes={strokes} color={theme.text}>
             <Path path={path} />
           </Strokes>

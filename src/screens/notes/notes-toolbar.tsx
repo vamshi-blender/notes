@@ -17,13 +17,13 @@ export type NoteAction =
   | 'attach'
   | 'siri'
   | 'markup'
-  | 'more';
+  | 'recognize';
 
 type NotesToolbarProps = {
   canUndo: boolean;
   canRedo: boolean;
   canFormat: boolean;
-  canShare: boolean;
+  hasInk: boolean;
   isMarkupActive: boolean;
   onAction: (action: NoteAction) => void;
   /** The anchor is the Share button's native tag, so the share sheet can point at it. */
@@ -36,7 +36,7 @@ export function NotesToolbar({
   canUndo,
   canRedo,
   canFormat,
-  canShare,
+  hasInk,
   isMarkupActive,
   onAction,
   onShare,
@@ -88,16 +88,18 @@ export function NotesToolbar({
         <Stack.Toolbar.View>
           <HeaderIconButton
             aria-label="Share"
-            disabled={!canShare}
+            disabled={!hasInk}
             onPress={(event) => onShare(findNodeHandle(event.currentTarget) ?? undefined)}>
             <SymbolView name="square.and.arrow.up" size={25} tintColor={theme.text} />
           </HeaderIconButton>
         </Stack.Toolbar.View>
-        <Stack.Toolbar.Button
-          icon="ellipsis"
-          accessibilityLabel="More"
-          onPress={() => onAction('more')}
-        />
+        {process.env.EXPO_OS === 'ios' && (
+          <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="More">
+            <Stack.Toolbar.MenuAction disabled={!hasInk} onPress={() => onAction('recognize')}>
+              Recognize Handwriting
+            </Stack.Toolbar.MenuAction>
+          </Stack.Toolbar.Menu>
+        )}
       </Stack.Toolbar>
 
       <Stack.SearchBar

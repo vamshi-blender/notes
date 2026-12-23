@@ -3,6 +3,7 @@ import { StyleSheet } from 'react-native';
 
 import { ThemedView } from '@/components/themed-view';
 import { FloatingTools } from '@/screens/notes/floating-tools';
+import { HandwritingSheet } from '@/screens/notes/handwriting';
 import { NoteCanvas } from '@/screens/notes/note-canvas';
 import { NotesToolbar, type NoteAction } from '@/screens/notes/notes-toolbar';
 import { shareNote } from '@/screens/notes/share-note';
@@ -10,6 +11,7 @@ import { useStrokes } from '@/screens/notes/use-strokes';
 
 export function NotesScreen() {
   const [showTools, setShowTools] = useState(false);
+  const [showText, setShowText] = useState(false);
   const { strokes, canUndo, canRedo, add, undo, redo, clear } = useStrokes();
 
   const handleAction = (action: NoteAction) => {
@@ -21,6 +23,8 @@ export function NotesScreen() {
         return undo();
       case 'redo':
         return redo();
+      case 'recognize':
+        return setShowText(true);
       case 'markup':
         return setShowTools((visible) => !visible);
     }
@@ -37,13 +41,14 @@ export function NotesScreen() {
         canUndo={canUndo}
         canRedo={canRedo}
         canFormat={false}
-        canShare={strokes.length > 0}
+        hasInk={strokes.length > 0}
         isMarkupActive={showTools}
         onAction={handleAction}
         onShare={(anchor) => shareNote(strokes, anchor)}
         onSearch={handleSearch}
       />
-      {showTools && <FloatingTools />}
+      {showTools && !showText && <FloatingTools />}
+      {showText && <HandwritingSheet strokes={strokes} onClose={() => setShowText(false)} />}
     </ThemedView>
   );
 }
