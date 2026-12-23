@@ -2,7 +2,7 @@ import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, { cubicBezier, useReducedMotion, ZoomIn, ZoomOut } from 'react-native-reanimated';
+import Animated, { cubicBezier, FadeIn, useReducedMotion, ZoomIn, ZoomOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FullWindowOverlay } from 'react-native-screens';
 
@@ -10,6 +10,9 @@ import { GlassSurface } from '@/components/glass-surface';
 import { Spacing } from '@/constants/theme';
 import { useSnapDrag, type Point } from '@/hooks/use-snap-drag';
 import { useTheme } from '@/hooks/use-theme';
+import type { EraserSetting } from './erase-segment';
+import type { PenSetting } from './strokes';
+import { EraserPopover, PenColor, PenPopover } from './tool-popovers';
 
 const TOOLS = [
   { id: 'pen', icon: 'pencil.tip', label: 'Pen' },
@@ -19,16 +22,27 @@ const TOOLS = [
   { id: 'ruler', icon: 'ruler', label: 'Ruler' },
 ] as const;
 
-type ToolId = (typeof TOOLS)[number]['id'];
+export type ToolId = (typeof TOOLS)[number]['id'];
+type ToolProps = {
+  tool: ToolId;
+  setTool: (tool: ToolId) => void;
+  pen: PenSetting;
+  setPen: (pen: PenSetting) => void;
+  eraser: EraserSetting;
+  setEraser: (eraser: EraserSetting) => void;
+};
 type Area = { width: number; height: number };
 
 const THICKNESS = 60;
 const BUTTON = 48;
-/** The tools plus the close button, with the same padding on every side. */
-const PANEL_LENGTH = BUTTON * (TOOLS.length + 1) + (THICKNESS - BUTTON);
+/** The tools plus the color and close buttons, with the same padding on every side. */
+const PANEL_LENGTH = BUTTON * (TOOLS.length + 2) + (THICKNESS - BUTTON);
+const PANEL_PADDING = (THICKNESS - BUTTON) / 2;
+/** Where the color button starts, right after the tools. */
+const COLOR_OFFSET = PANEL_PADDING + BUTTON * TOOLS.length;
 const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
 /** Height of the toolbar below the status bar. The button rests under it; the panel may cover it. */
-const TOOLBAR_HEIGHT = 56;
+export const TOOLBAR_HEIGHT = 56;
 
 type Spot =
   | 'topLeft'
@@ -56,7 +70,7 @@ const CLOSES_TO: Partial<Record<Spot, Spot>> = {
 };
 
 /** A draggable control: a button in the corners, and a panel of tools at the middle of an edge. */
-export function FloatingTools() {
+export function FloatingTools(props: ToolProps) {
   const insets = useSafeAreaInsets();
   const [area, setArea] = useState<Area>();
 
@@ -77,18 +91,28 @@ export function FloatingTools() {
         onLayout={({ nativeEvent: { layout } }) =>
           setArea({ width: layout.width, height: layout.height })
         }>
-        {area && <DraggableTools area={area} />}
+        {area && <DraggableTools area={area} {...props} />}
       </GestureHandlerRootView>
     </FullWindowOverlay>
   );
 }
 
-function DraggableTools({ area }: { area: Area }) {
+function DraggableTools({
+  area,
+  tool,
+  setTool,
+  pen,
+  setPen,
+  eraser,
+  setEraser,
+}: { area: Area } & ToolProps) {
   const [spot, setSpot] = useState<Spot>('bottomRight');
   // Kept while the panel closes, so its tools don't change direction as they fade out.
   const [isVertical, setIsVertical] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
-  const [tool, setTool] = useState<ToolId>('pen');
+  // The button whose popover is open.
+  const [openOptions, setOpenOptions] = useState<ToolId | 'color' | null>(null);
+  const [isPickerOpen, setIsPickerOpen] = useState(false);
 
   const near = THICKNESS / 2;
   const belowToolbar = TOOLBAR_HEIGHT + Spacing.three + near;
@@ -115,6 +139,7 @@ function DraggableTools({ area }: { area: Area }) {
 
   const moveTo = (next: Spot) => {
     setSpot(next);
+    setOpenOptions(null);
     if (next in CLOSES_TO) {
       setIsVertical(next === 'left' || next === 'right');
     }
@@ -124,7 +149,10 @@ function DraggableTools({ area }: { area: Area }) {
     points: spots,
     index: spots.findIndex(({ id }) => id === spot),
     size,
-    onDragStart: () => setIsDragging(true),
+    onDragStart: () => {
+      setIsDragging(true);
+      setOpenOptions(null);
+    },
     onSnap: (index) => {
       moveTo(spots[index].id);
       setIsDragging(false);
@@ -154,15 +182,44 @@ function DraggableTools({ area }: { area: Area }) {
                     styles.fading,
                     isOpen ? styles.shown : styles.hidden,
                   ]}>
-                  {TOOLS.map(({ id, icon, label }) => (
-                    <ToolButton
-                      key={id}
-                      icon={icon}
-                      label={label}
-                      selected={id === tool}
-                      onPress={() => setTool(id)}
-                    />
-                  ))}
+                  {TOOLS.map(({ id, icon, label }) => {
+                    const button = (
+                      <ToolButton
+                        key={id}
+                        icon={icon}
+                        label={label}
+                        selected={id === tool}
+                        onPress={() => {
+                          setTool(id);
+                          // With a popover open, a tap only closes it: two can't be open at once.
+                          setOpenOptions(id === tool && openOptions === null ? id : null);
+                        }}
+                      />
+                    );
+                    const popover = {
+                      isPresented: openOptions === id,
+                      onIsPresentedChange: (isPresented: boolean) =>
+                        setOpenOptions(isPresented ? id : null),
+                    };
+                    switch (id) {
+                      case 'pen':
+                        return (
+                          <PenPopover key={id} {...popover} pen={pen} setPen={setPen}>
+                            {button}
+                          </PenPopover>
+                        );
+                      case 'eraser':
+                        return (
+                          <EraserPopover key={id} {...popover} eraser={eraser} setEraser={setEraser}>
+                            {button}
+                          </EraserPopover>
+                        );
+                      default:
+                        return button;
+                    }
+                  })}
+                  {/* The color button's place; see below. */}
+                  <View style={styles.button} />
                   <ToolButton
                     icon="xmark"
                     label="Close tools"
@@ -185,6 +242,38 @@ function DraggableTools({ area }: { area: Area }) {
                 </Animated.View>
               </View>
             </GlassSurface>
+            {/* A web view inside glass stops it from rendering as glass, so this one lies on top. It
+                stays until its picker has closed. */}
+            {(isOpen || isPickerOpen) && (
+              <Animated.View
+                entering={FadeIn.delay(150).duration(150)}
+                aria-hidden={!isOpen}
+                style={[
+                  styles.color,
+                  isVertical
+                    ? { left: PANEL_PADDING, top: COLOR_OFFSET }
+                    : { left: COLOR_OFFSET, top: PANEL_PADDING },
+                  isOpen ? styles.shown : styles.hidden,
+                ]}>
+                <PenColor
+                  isPresented={openOptions === 'color'}
+                  onIsPresentedChange={(isPresented) => {
+                    setIsPickerOpen(isPresented);
+                    // The picker reports closing late, when another popover may already be open.
+                    setOpenOptions((open) =>
+                      isPresented ? 'color' : open === 'color' ? null : open,
+                    );
+                  }}
+                  closeOther={
+                    openOptions !== null && openOptions !== 'color'
+                      ? () => setOpenOptions(null)
+                      : undefined
+                  }
+                  pen={pen}
+                  setPen={setPen}
+                />
+              </Animated.View>
+            )}
           </Animated.View>
         </Animated.View>
       </Animated.View>
@@ -256,6 +345,9 @@ const styles = StyleSheet.create({
   hidden: {
     opacity: 0,
     pointerEvents: 'none',
+  },
+  color: {
+    position: 'absolute',
   },
   horizontal: {
     flexDirection: 'row',

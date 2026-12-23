@@ -1,11 +1,12 @@
-import { drawAsImage, Fill, Group, type SkPath } from '@shopify/react-native-skia';
+import { drawAsImage, Fill, Group } from '@shopify/react-native-skia';
 import { File, Paths } from 'expo-file-system';
 import { Alert, Dimensions, PixelRatio, Share } from 'react-native';
 
-import { Strokes } from '@/screens/notes/strokes';
+import { inkBounds } from '@/screens/notes/stroke-geometry';
+import { Strokes, type Stroke } from '@/screens/notes/strokes';
 
 export async function renderNote(
-  strokes: SkPath[],
+  strokes: Stroke[],
   cropToInk = false,
   colors = { background: 'white', text: 'black' },
 ) {
@@ -16,15 +17,7 @@ export async function renderNote(
   let bottom = page.height;
   if (cropToInk && strokes.length) {
     // Keep short notes large enough to select in the Live Text preview.
-    left = top = Infinity;
-    right = bottom = -Infinity;
-    for (const stroke of strokes) {
-      const { x, y, width, height } = stroke.getBounds();
-      left = Math.min(left, x - 24);
-      top = Math.min(top, y - 24);
-      right = Math.max(right, x + width + 24);
-      bottom = Math.max(bottom, y + height + 24);
-    }
+    ({ left, top, right, bottom } = inkBounds(strokes, 24));
   }
   const scale = PixelRatio.get();
   const image = await drawAsImage(
@@ -42,7 +35,7 @@ export async function renderNote(
   return { image, frame: { left, top, width: right - left, height: bottom - top } };
 }
 
-export async function shareNote(strokes: SkPath[], anchor?: number) {
+export async function shareNote(strokes: Stroke[], anchor?: number) {
   try {
     const { image } = await renderNote(strokes);
     const file = new File(Paths.cache, 'Note.png');

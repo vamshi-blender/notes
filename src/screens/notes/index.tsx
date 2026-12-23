@@ -1,18 +1,62 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet } from 'react-native';
 
 import { ThemedView } from '@/components/themed-view';
-import { FloatingTools } from '@/screens/notes/floating-tools';
+import { DEFAULT_ERASER_SIZE, type EraserSetting } from '@/screens/notes/erase-segment';
+import { FloatingTools, type ToolId } from '@/screens/notes/floating-tools';
 import { HandwritingSheet } from '@/screens/notes/handwriting';
+import { HistoryPopup } from '@/screens/notes/history-popup';
+import { LassoMenu } from '@/screens/notes/lasso-menu';
 import { NoteCanvas } from '@/screens/notes/note-canvas';
 import { NotesToolbar, type NoteAction } from '@/screens/notes/notes-toolbar';
 import { shareNote } from '@/screens/notes/share-note';
+import type { PenSetting } from '@/screens/notes/strokes';
+import { useLasso } from '@/screens/notes/use-lasso';
 import { useStrokes } from '@/screens/notes/use-strokes';
+
+const HISTORY_POPUP_DURATION = 3000;
 
 export function NotesScreen() {
   const [showTools, setShowTools] = useState(false);
   const [showText, setShowText] = useState(false);
-  const { strokes, canUndo, canRedo, add, undo, redo, clear } = useStrokes();
+  const [tool, setTool] = useState<ToolId>('pen');
+  const [eraser, setEraser] = useState<EraserSetting>({ mode: 'pixel', size: DEFAULT_ERASER_SIZE });
+  const [pen, setPen] = useState<PenSetting>({ width: 3, opacity: 1 });
+  const { strokes, canUndo, canRedo, erase, add, change, undo, redo, clear } = useStrokes();
+
+  // Counts the steps while the popup is open, so each one restarts its timer. 0 is closed.
+  const [historySteps, setHistorySteps] = useState(0);
+  useEffect(() => {
+    if (historySteps > 0) {
+      const timer = setTimeout(() => setHistorySteps(0), HISTORY_POPUP_DURATION);
+      return () => clearTimeout(timer);
+    }
+  }, [historySteps]);
+
+  const undoWithPopup = () => {
+    undo();
+    setHistorySteps((steps) => steps + 1);
+  };
+  const redoWithPopup = () => {
+    redo();
+    setHistorySteps((steps) => steps + 1);
+  };
+
+  const isErasing = showTools && tool === 'eraser';
+  const activeEraser = eraser.mode === 'object' ? 'object' : eraser.size;
+
+  const isLasso = showTools && tool === 'lasso';
+  const lasso = useLasso(strokes, change, isLasso);
+  const chooseTool = (next: ToolId) => {
+    setTool(next);
+    lasso.deselect();
+  };
+
+  const switchPenAndEraser = () => {
+    chooseTool(isErasing ? 'pen' : 'eraser');
+    // The eraser only works while the tools are showing.
+    setShowTools(true);
+  };
 
   const handleAction = (action: NoteAction) => {
     // TODO: handle the other toolbar actions here.
@@ -36,7 +80,19 @@ export function NotesScreen() {
 
   return (
     <ThemedView style={styles.container}>
-      <NoteCanvas strokes={strokes} onStrokeEnd={add} />
+      <NoteCanvas strokes={strokes} pen={pen} onStrokeEnd={(path) => add({ ...pen, path })} onErase={erase}
+        eraser={isErasing ? activeEraser : null}
+        isLasso={isLasso}
+        selection={lasso.selection}
+        selectionBox={lasso.box}
+        onLassoStart={(kind) => (kind === 'loop' ? lasso.deselect() : lasso.startDrag())}
+        onLassoLoop={lasso.select}
+        onLassoMove={lasso.move}
+        onLassoResize={lasso.resize}
+        onLassoTap={lasso.tap}
+        onTwoFingerTap={switchPenAndEraser}
+        onUndo={undoWithPopup}
+        onRedo={redoWithPopup} />
       <NotesToolbar
         canUndo={canUndo}
         canRedo={canRedo}
@@ -47,7 +103,26 @@ export function NotesScreen() {
         onShare={(anchor) => shareNote(strokes, anchor)}
         onSearch={handleSearch}
       />
-      {showTools && !showText && <FloatingTools />}
+      {lasso.menu && !showText && <LassoMenu {...lasso.menu} style={lasso.style} setStyle={lasso.setStyle} />}
+      {historySteps > 0 && (canUndo || canRedo) && (
+        <HistoryPopup
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={undoWithPopup}
+          onRedo={redoWithPopup}
+        />
+      )}
+      {showTools && !showText && (
+        <FloatingTools
+          tool={tool}
+          setTool={chooseTool}
+          // With ink selected, the color button changes that ink.
+          pen={lasso.style ?? pen}
+          setPen={lasso.style ? lasso.setStyle : setPen}
+          eraser={eraser}
+          setEraser={setEraser}
+        />
+      )}
       {showText && <HandwritingSheet strokes={strokes} onClose={() => setShowText(false)} />}
     </ThemedView>
   );

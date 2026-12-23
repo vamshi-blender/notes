@@ -9,6 +9,7 @@ import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { renderNote } from './share-note';
+import type { Stroke } from './strokes';
 
 const handwriting = requireOptionalNativeModule<{
   isSupported: boolean;
@@ -27,12 +28,18 @@ function pencilSamples(path: SkPath) {
 }
 
 type SelectionImage = {
-  strokes: SkPath[];
+  strokes: Stroke[];
   uri: string;
   frame: { left: number; top: number; width: number; height: number };
 };
 
-export function LiveTextLayer({ strokes }: { strokes: SkPath[] }) {
+type LiveTextLayerProps = {
+  strokes: Stroke[];
+  /** Called with the strokes whose image is on screen, and with nothing when it goes away. */
+  onShow: (strokes?: Stroke[]) => void;
+};
+
+export function LiveTextLayer({ strokes, onShow }: LiveTextLayerProps) {
   const theme = useTheme();
   const [selection, setSelection] = useState<SelectionImage>();
 
@@ -52,8 +59,9 @@ export function LiveTextLayer({ strokes }: { strokes: SkPath[] }) {
     return () => {
       active = false;
       clearTimeout(timer);
+      onShow(undefined);
     };
-  }, [strokes, theme]);
+  }, [strokes, theme, onShow]);
 
   if (selection?.strokes !== strokes) {
     return null;
@@ -62,6 +70,7 @@ export function LiveTextLayer({ strokes }: { strokes: SkPath[] }) {
     <Image
       source={selection.uri}
       style={[styles.selection, selection.frame]}
+      onDisplay={() => onShow(strokes)}
       contentFit="fill"
       cachePolicy="none"
       enableLiveTextInteraction
@@ -69,7 +78,7 @@ export function LiveTextLayer({ strokes }: { strokes: SkPath[] }) {
   );
 }
 
-export function HandwritingSheet({ strokes, onClose }: { strokes: SkPath[]; onClose: () => void }) {
+export function HandwritingSheet({ strokes, onClose }: { strokes: Stroke[]; onClose: () => void }) {
   const [result, setResult] = useState<string>();
   const [preview, setPreview] = useState<string>();
 
@@ -80,13 +89,17 @@ export function HandwritingSheet({ strokes, onClose }: { strokes: SkPath[]; onCl
       setPreview(undefined);
       try {
         if (!handwriting?.isSupported) {
-          const { image } = await renderNote(strokes, true);
+          const { image } = await renderNote(
+            // Solid black ink, as faint or pale ink may not be recognized.
+            strokes.map((stroke) => ({ ...stroke, opacity: 1, color: undefined })),
+            true,
+          );
           if (active) {
             setPreview(`data:image/png;base64,${image.encodeToBase64()}`);
           }
           return;
         }
-        const text = await handwriting.recognize(strokes.map(pencilSamples));
+        const text = await handwriting.recognize(strokes.map(({ path }) => pencilSamples(path)));
         if (active) {
           setResult(text?.trim() || 'No handwriting recognized.');
         }
