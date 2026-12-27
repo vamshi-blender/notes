@@ -34,6 +34,7 @@ import {
   shapes,
   tag,
 } from '@expo/ui/swift-ui/modifiers';
+import { Canvas, Path } from '@shopify/react-native-skia';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
@@ -44,6 +45,7 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { COLOR_INPUT_HTML } from './color-input';
 import { ERASER_SIZES, type EraserSetting } from './erase-segment';
+import { PEN_SQUIGGLES } from './pen-squiggles';
 import { PEN_SIZES } from './strokes';
 import type { EraserPopoverProps, PenColorProps, PenPopoverProps, PopoverProps } from './tool-popovers';
 
@@ -101,11 +103,7 @@ export function PenPopover({ pen, setPen, ...popover }: PenPopoverProps) {
       {...popover}
       content={
         <>
-          <SizeRow
-            sizes={PEN_SIZES}
-            selected={pen.width}
-            onSelect={(width) => setPen({ ...pen, width })}
-          />
+          <PenSizeRow selected={pen.width} onSelect={(width) => setPen({ ...pen, width })} />
           <OpacityScale
             color={pen.color ?? theme.text}
             value={pen.opacity}
@@ -208,6 +206,36 @@ function ToolPopover({
 }
 
 type SizeRowProps = { sizes: number[]; selected: number; onSelect: (size: number) => void };
+
+/** Sizes as pen strokes from thin to thick. SwiftUI can't draw paths from here, so Skia does. */
+function PenSizeRow({ selected, onSelect }: Omit<SizeRowProps, 'sizes'>) {
+  const theme = useTheme();
+  return (
+    <RNHostView matchContents>
+      <View style={styles.squiggles}>
+        {PEN_SIZES.map((size, index) => (
+          <Pressable
+            key={size}
+            role="button"
+            aria-label={`Size ${index + 1} of ${PEN_SIZES.length}`}
+            aria-selected={size === selected}
+            onPress={() => onSelect(size)}
+            style={styles.squiggleButton}>
+            <View
+              style={[styles.squiggle, size === selected && { backgroundColor: theme.text }]}>
+              <Canvas style={StyleSheet.absoluteFill}>
+                <Path
+                  path={PEN_SQUIGGLES[index]}
+                  color={size === selected ? theme.background : theme.text}
+                />
+              </Canvas>
+            </View>
+          </Pressable>
+        ))}
+      </View>
+    </RNHostView>
+  );
+}
 
 function SizeRow({ sizes, selected, onSelect }: SizeRowProps) {
   return (
@@ -353,5 +381,8 @@ const styles = StyleSheet.create({
   anchor: { pointerEvents: 'none' },
   color: { width: 48, height: 48 },
   web: { backgroundColor: 'transparent' },
+  squiggles: { flexDirection: 'row', width: WIDTH, height: TARGET },
+  squiggleButton: { width: TARGET, height: TARGET, alignItems: 'center', justifyContent: 'center' },
+  squiggle: { width: 38, height: 38, borderRadius: 10, borderCurve: 'continuous', overflow: 'hidden' },
   track: { width: TRACK_WIDTH, height: TARGET },
 });

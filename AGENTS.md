@@ -42,4 +42,4 @@ Docs: https://docs.expo.dev/eas/index.md
 
 ## Response length
 
-Reply in one short line. Long responses get ignored.
+Reply in one Less then 100 tokens. Long responses get ignored.

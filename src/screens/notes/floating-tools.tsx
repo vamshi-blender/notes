@@ -11,6 +11,7 @@ import { Spacing } from '@/constants/theme';
 import { useSnapDrag, type Point } from '@/hooks/use-snap-drag';
 import { useTheme } from '@/hooks/use-theme';
 import type { EraserSetting } from './erase-segment';
+import { PEN_ICON_SIZE, PenIcon } from './pen-icon';
 import type { PenSetting } from './strokes';
 import { EraserPopover, PenColor, PenPopover } from './tool-popovers';
 
@@ -33,6 +34,10 @@ type ToolProps = {
 };
 type Area = { width: number; height: number };
 
+/** Diameter of the closed button. */
+const CLOSED = PEN_ICON_SIZE;
+/** Space between the controls and the edges of the screen, like in Apple Notes. */
+const MARGIN = 20;
 const THICKNESS = 60;
 const BUTTON = 48;
 /** The tools plus the color and close buttons, with the same padding on every side. */
@@ -83,9 +88,9 @@ export function FloatingTools(props: ToolProps) {
           styles.area,
           {
             top: insets.top,
-            bottom: insets.bottom + Spacing.three,
-            left: insets.left + Spacing.three,
-            right: insets.right + Spacing.three,
+            bottom: MARGIN,
+            left: insets.left + MARGIN,
+            right: insets.right + MARGIN,
           },
         ]}
         onLayout={({ nativeEvent: { layout } }) =>
@@ -106,6 +111,8 @@ function DraggableTools({
   eraser,
   setEraser,
 }: { area: Area } & ToolProps) {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const [spot, setSpot] = useState<Spot>('bottomRight');
   // Kept while the panel closes, so its tools don't change direction as they fade out.
   const [isVertical, setIsVertical] = useState(true);
@@ -115,26 +122,28 @@ function DraggableTools({
   const [isPickerOpen, setIsPickerOpen] = useState(false);
 
   const near = THICKNESS / 2;
-  const belowToolbar = TOOLBAR_HEIGHT + Spacing.three + near;
-  const right = area.width - near;
-  const bottom = area.height - near;
+  const nearClosed = CLOSED / 2;
+  const belowToolbar = TOOLBAR_HEIGHT + Spacing.three + nearClosed;
+  const cornerRight = area.width - nearClosed;
+  const cornerBottom = area.height - nearClosed;
   const middleX = area.width / 2;
   const middleY = area.height / 2;
   const spots: (Point & { id: Spot })[] = [
-    { id: 'topLeft', x: near, y: belowToolbar },
-    { id: 'topRight', x: right, y: belowToolbar },
-    { id: 'bottomLeft', x: near, y: bottom },
-    { id: 'bottomRight', x: right, y: bottom },
+    { id: 'topLeft', x: nearClosed, y: belowToolbar },
+    { id: 'topRight', x: cornerRight, y: belowToolbar },
+    { id: 'bottomLeft', x: nearClosed, y: cornerBottom },
+    { id: 'bottomRight', x: cornerRight, y: cornerBottom },
     { id: 'left', x: near, y: middleY },
-    { id: 'right', x: right, y: middleY },
+    { id: 'right', x: area.width - near, y: middleY },
     { id: 'top', x: middleX, y: near },
-    { id: 'bottom', x: middleX, y: bottom },
+    // Clear of the home indicator.
+    { id: 'bottom', x: middleX, y: area.height - near - insets.bottom },
   ];
 
   const isOpen = spot in CLOSES_TO && !isDragging;
   const size = {
-    width: isOpen && !isVertical ? PANEL_LENGTH : THICKNESS,
-    height: isOpen && isVertical ? PANEL_LENGTH : THICKNESS,
+    width: !isOpen ? CLOSED : isVertical ? THICKNESS : PANEL_LENGTH,
+    height: !isOpen ? CLOSED : isVertical ? PANEL_LENGTH : THICKNESS,
   };
 
   const moveTo = (next: Spot) => {
@@ -234,11 +243,21 @@ function DraggableTools({
                     styles.fading,
                     isOpen ? styles.hidden : styles.shown,
                   ]}>
-                  <ToolButton
-                    icon="pencil.and.scribble"
-                    label="Open tools"
+                  <Pressable
+                    role="button"
+                    aria-label="Open tools"
                     onPress={() => moveTo(OPENS_AT[spot] ?? spot)}
-                  />
+                    style={styles.closed}>
+                    {tool === 'pen' ? (
+                      <PenIcon {...pen} color={pen.color ?? theme.text} />
+                    ) : (
+                      <SymbolView
+                        name={TOOLS.find(({ id }) => id === tool)!.icon}
+                        size={34}
+                        tintColor={theme.text}
+                      />
+                    )}
+                  </Pressable>
                 </Animated.View>
               </View>
             </GlassSurface>
@@ -322,11 +341,11 @@ const styles = StyleSheet.create({
   },
   surface: {
     flex: 1,
-    borderRadius: THICKNESS / 2,
+    borderRadius: CLOSED / 2,
   },
   clip: {
     flex: 1,
-    borderRadius: THICKNESS / 2,
+    borderRadius: CLOSED / 2,
     overflow: 'hidden',
   },
   layer: {
@@ -348,6 +367,13 @@ const styles = StyleSheet.create({
   },
   color: {
     position: 'absolute',
+  },
+  closed: {
+    flexShrink: 0,
+    width: CLOSED,
+    height: CLOSED,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   horizontal: {
     flexDirection: 'row',
