@@ -85,4 +85,7 @@ assert.equal(scaled.width, 6);
 // The original stays put, so undo can bring it back.
 assert.equal(a.path.getBounds().y, 0);
 
+const { pagesFor } = await import('./stroke-geometry.ts');
+assert.deepEqual([[], [line(700)], [line(760)], [line(1700)], [line(1760)]].map((ink) => pagesFor(ink, 1000)), [1, 1, 2, 2, 3]);
+
 console.log('eraser and lasso ok');

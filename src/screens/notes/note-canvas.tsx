@@ -10,7 +10,7 @@ import {
   type Transforms3d,
 } from '@shopify/react-native-skia';
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import {
   GestureDetector,
   GestureStateManager,
@@ -18,14 +18,23 @@ import {
   useManualGesture,
   type GestureTouchEvent,
 } from 'react-native-gesture-handler';
-import { makeMutable, useSharedValue } from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation,
+  makeMutable,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useDerivedValue,
+  useSharedValue,
+  withDecay,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { useTheme } from '@/hooks/use-theme';
 import { LiveTextLayer } from '@/screens/notes/handwriting';
 import { Strokes, type PenSetting, type Stroke } from '@/screens/notes/strokes';
 import { DEFAULT_ERASER_SIZE, eraserRadius, type EraseSegment, type Eraser } from './erase-segment';
-import type { Box } from './stroke-geometry';
+import { pagesFor, type Box } from './stroke-geometry';
 
 const TAP_DURATION = 300;
 const TAP_DISTANCE = 12;
@@ -33,13 +42,20 @@ const DOUBLE_TAP_DELAY = 400;
 const SWIPE_DURATION = 600;
 const SWIPE_DISTANCE = 50;
 const LASSO_COLOR = '#0A84FF';
+const MATCH_COLOR = 'rgba(255, 204, 0, 0.45)';
 const HANDLE_REACH = 22;
 const MIN_SCALE = 0.1;
+/** A touch that rests this long before it moves is a palm, or is selecting Live Text. */
+const REST_DURATION = 400;
+/** Touches this soon after the Pencil lifts are the writing hand settling. */
+const WRITING_PAUSE = 500;
+/** A finger that stops this long before it lifts doesn't throw the page. */
+const THROW_DELAY = 50;
 
 type FingerTap = {
   startedAt: number;
   moved: boolean;
-  fingers: { id: number; x: number; y: number }[];
+  fingers: { id: number; x: number; y: number; absoluteX: number; absoluteY: number }[];
 };
 
 export type LassoDrag = 'loop' | 'move' | 'resize';
@@ -78,7 +94,10 @@ function scaleFor(corner: Corner, dx: number, dy: number) {
 }
 
 type NoteCanvasProps = {
+  scrollY: SharedValue<number>;
   strokes: Stroke[];
+  /** Search matches to highlight, each [x, y, width, height]. */
+  matches: number[][];
   pen: PenSetting;
   onStrokeEnd: (stroke: SkPath) => void;
   eraser: Eraser | null;
@@ -98,9 +117,11 @@ type NoteCanvasProps = {
   onRedo: () => void;
 };
 
-/** Full-page canvas for Apple Pencil. Fingers don't draw. */
+/** Paper for Apple Pencil that gets longer as it fills up. Fingers scroll and don't draw. */
 export function NoteCanvas({
+  scrollY,
   strokes,
+  matches,
   pen,
   onStrokeEnd,
   eraser,
@@ -121,11 +142,46 @@ export function NoteCanvas({
   const [emptyPath] = useState(() => Skia.Path.Make());
   const [emptyBuilder] = useState(() => Skia.PathBuilder.Make());
 
+  const { height } = useWindowDimensions();
+  const [pages, setPages] = useState(1);
+  const isEmpty = strokes.length === 0;
+  const needed = pagesFor(strokes, height);
+  // Only a new note gets shorter, so erasing doesn't move the page under the Pencil.
+  if (isEmpty ? pages !== 1 : needed > pages) {
+    setPages(needed);
+  }
+  useEffect(() => {
+    if (isEmpty) {
+      scrollY.set(0);
+    }
+  }, [isEmpty, scrollY]);
+  const lowest = (pages - 1) * height;
+  const scroll = useDerivedValue(() => [{ translateY: -scrollY.get() }]);
+  const paperPosition = useAnimatedStyle(() => ({ transform: [{ translateY: -scrollY.get() }] }));
+
+  // Live Text only gets the ink around the screen, as an image of a long note is slow to make.
+  const [halfScreens, setHalfScreens] = useState(0);
+  useAnimatedReaction(
+    () => Math.round(scrollY.get() / (height / 2)),
+    (current, previous) => {
+      if (current !== previous) {
+        scheduleOnRN(setHalfScreens, current);
+      }
+    },
+  );
+  const nearbyStrokes = useMemo(() => {
+    const top = ((halfScreens - 1) * height) / 2;
+    return strokes.filter(({ path }) => {
+      const bounds = path.getBounds();
+      return bounds.y < top + 2 * height && bounds.y + bounds.height > top;
+    });
+  }, [strokes, halfScreens, height]);
+
   const [imagedStrokes, setImagedStrokes] = useState<Stroke[]>();
   // The Live Text image shows through see-through ink and would darken it, so it stands in for it.
   const visibleStrokes = strokes.filter(
     (stroke) =>
-      !selection.includes(stroke) && !(imagedStrokes === strokes && stroke.opacity < 1),
+      !selection.includes(stroke) && !(imagedStrokes === nearbyStrokes && stroke.opacity < 1 && nearbyStrokes.includes(stroke)),
   );
 
   // The stroke being drawn. It lives on the UI thread and joins `strokes` when the pencil lifts.
@@ -138,6 +194,9 @@ export function NoteCanvas({
   // Counted here because the library's tap gesture only sees two fingers that land in one event.
   const fingerTap = useSharedValue<FingerTap | null>(null);
   const lastThreeFingerTap = useSharedValue(0);
+  // The finger that scrolls. The native scroll view can't tell it from a resting palm.
+  const scroller = useSharedValue<{ id: number; y: number; at: number; velocity: number } | null>(null);
+  const pencilLiftedAt = useSharedValue(0);
 
   const lassoDrag = useSharedValue<LassoDrag | null>(null);
   const lassoStart = useSharedValue({ x: 0, y: 0 });
@@ -195,6 +254,7 @@ export function NoteCanvas({
       }
       lassoDrag.set(null);
       pencil.set({ id: -1, x: 0, y: 0 });
+      pencilLiftedAt.set(Date.now());
     }
     // Stay active while a palm is still down, or the next stroke would be missed.
     if (event.numberOfTouches === 0) {
@@ -205,6 +265,9 @@ export function NoteCanvas({
   const gesture = useManualGesture({
     onTouchesDown: (event) => {
       'worklet';
+      // Any new touch stops the page, so it can't move under the Pencil.
+      cancelAnimation(scrollY);
+      scroller.set(null);
       // Fingers and a resting palm don't draw, but a quick two-finger tap switches tools.
       if (event.pointerType !== PointerType.STYLUS || pencil.get().id !== -1) {
         const isFirst = event.numberOfTouches === event.changedTouches.length;
@@ -232,6 +295,24 @@ export function NoteCanvas({
     },
     onTouchesMove: (event) => {
       'worklet';
+      const scrolling = scroller.get();
+      if (scrolling) {
+        const finger = event.changedTouches.find(({ id }) => id === scrolling.id);
+        if (finger) {
+          const now = Date.now();
+          const distance = scrolling.y - finger.absoluteY;
+          const speed = (1000 * distance) / Math.max(1, now - scrolling.at);
+          scrollY.set(Math.max(0, Math.min(lowest, scrollY.get() + distance)));
+          scroller.set({
+            id: finger.id,
+            y: finger.absoluteY,
+            at: now,
+            // Averaged, as single samples are uneven.
+            velocity: 0.7 * scrolling.velocity + 0.3 * speed,
+          });
+        }
+        return;
+      }
       const tap = fingerTap.get();
       if (tap) {
         let moved = tap.moved;
@@ -239,8 +320,9 @@ export function NoteCanvas({
         let right = 0;
         for (const start of tap.fingers) {
           const finger = event.allTouches.find(({ id }) => id === start.id);
-          const dx = finger ? finger.x - start.x : 0;
-          const dy = finger ? finger.y - start.y : 0;
+          // Measured on the screen, as the page moves along with a scrolling finger.
+          const dx = finger ? finger.absoluteX - start.absoluteX : 0;
+          const dy = finger ? finger.absoluteY - start.absoluteY : 0;
           moved = moved || Math.hypot(dx, dy) > TAP_DISTANCE;
           if (Math.abs(dx) > SWIPE_DISTANCE && Math.abs(dx) > 2 * Math.abs(dy)) {
             left += dx < 0 ? 1 : 0;
@@ -267,6 +349,20 @@ export function NoteCanvas({
           startLasso(x, y);
         } else if (moved !== tap.moved) {
           fingerTap.set({ ...tap, moved });
+          const [start] = tap.fingers;
+          const finger = event.allTouches.find(({ id }) => id === start.id);
+          if (
+            finger &&
+            lowest > 0 &&
+            event.numberOfTouches === 1 &&
+            pencil.get().id === -1 &&
+            Math.abs(finger.absoluteY - start.absoluteY) > Math.abs(finger.absoluteX - start.absoluteX) &&
+            Date.now() - tap.startedAt < REST_DURATION &&
+            tap.startedAt - pencilLiftedAt.get() > WRITING_PAUSE
+          ) {
+            GestureStateManager.activate(event.handlerTag);
+            scroller.set({ id: finger.id, y: finger.absoluteY, at: Date.now(), velocity: 0 });
+          }
         }
       }
       const last = pencil.get();
@@ -309,6 +405,13 @@ export function NoteCanvas({
     },
     onTouchesUp: (event) => {
       'worklet';
+      const scrolling = scroller.get();
+      if (scrolling) {
+        scroller.set(null);
+        if (Date.now() - scrolling.at < THROW_DELAY) {
+          scrollY.set(withDecay({ velocity: scrolling.velocity, clamp: [0, lowest] }));
+        }
+      }
       endStroke(event);
       const tap = fingerTap.get();
       if (tap && event.numberOfTouches === 0) {
@@ -335,19 +438,30 @@ export function NoteCanvas({
     },
     onTouchesCancel: (event) => {
       'worklet';
+      scroller.set(null);
       fingerTap.set(null);
       endStroke(event);
     },
   });
 
   return (
-    <GestureDetector gesture={gesture}>
-      <View style={styles.canvas}>
-        {process.env.EXPO_OS === 'ios' && !eraser && !isLasso && strokes.length > 0 && (
-          <LiveTextLayer strokes={strokes} onShow={setImagedStrokes} />
-        )}
-        {/* Fingers reach Live Text underneath. The parent gesture still captures Pencil input. */}
-        <Canvas style={styles.canvas} pointerEvents="none">
+    <View style={styles.fill}>
+      {/* The detector moves with the paper, as touches are measured from it. */}
+      <Animated.View style={paperPosition}>
+        <GestureDetector gesture={gesture}>
+          <View style={{ height: pages * height }}>
+            {process.env.EXPO_OS === 'ios' && !eraser && !isLasso && nearbyStrokes.length > 0 && (
+              <LiveTextLayer strokes={nearbyStrokes} onShow={setImagedStrokes} />
+            )}
+          </View>
+        </GestureDetector>
+      </Animated.View>
+      {/* As big as the screen; the ink moves with the scroll. Touches reach the page underneath. */}
+      <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
+        <Group transform={scroll}>
+          {matches.map(([x, y, width, height], index) => (
+            <Rect key={index} x={x} y={y} width={width} height={height} color={MATCH_COLOR} />
+          ))}
           <Strokes strokes={visibleStrokes} color={theme.text}>
             <Path
               path={path}
@@ -378,14 +492,14 @@ export function NoteCanvas({
             </Group>
           )}
           <Circle c={cursor} r={eraserRadius(eraser ?? DEFAULT_ERASER_SIZE)} color={theme.text} style="stroke" strokeWidth={1} />
-        </Canvas>
-      </View>
-    </GestureDetector>
+        </Group>
+      </Canvas>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  canvas: {
+  fill: {
     flex: 1,
   },
 });

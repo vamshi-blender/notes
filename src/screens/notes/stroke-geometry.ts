@@ -18,6 +18,11 @@ export function inkBounds(strokes: Stroke[], margin = 0): Box {
   return box;
 }
 
+/** How many screens of paper the ink needs. Ink in the last quarter of one asks for another. */
+export function pagesFor(strokes: Stroke[], height: number) {
+  return Math.max(1, Math.floor(inkBounds(strokes).bottom / height + 0.25) + 1);
+}
+
 /** The strokes with more than half their length inside the loop, so it needn't be drawn exactly. */
 export function strokesInside(strokes: Stroke[], loop: SkPath) {
   return strokes.filter(({ path }) => {

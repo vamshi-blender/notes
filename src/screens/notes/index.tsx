@@ -1,15 +1,20 @@
-import { useEffect, useState } from 'react';
-import { StyleSheet } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { StyleSheet, useWindowDimensions } from 'react-native';
+import { useSharedValue, withTiming } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { Spacing } from '@/constants/theme';
 import { DEFAULT_ERASER_SIZE, type EraserSetting } from '@/screens/notes/erase-segment';
-import { FloatingTools, type ToolId } from '@/screens/notes/floating-tools';
-import { HandwritingSheet } from '@/screens/notes/handwriting';
+import { FloatingTools, TOOLBAR_HEIGHT, type ToolId } from '@/screens/notes/floating-tools';
+import { HandwritingSheet, useSearch } from '@/screens/notes/handwriting';
 import { HistoryPopup } from '@/screens/notes/history-popup';
 import { LassoMenu } from '@/screens/notes/lasso-menu';
 import { NoteCanvas } from '@/screens/notes/note-canvas';
 import { NotesToolbar, type NoteAction } from '@/screens/notes/notes-toolbar';
 import { shareNote } from '@/screens/notes/share-note';
+import { pagesFor } from '@/screens/notes/stroke-geometry';
 import type { PenSetting } from '@/screens/notes/strokes';
 import { useLasso } from '@/screens/notes/use-lasso';
 import { useStrokes } from '@/screens/notes/use-strokes';
@@ -23,6 +28,25 @@ export function NotesScreen() {
   const [eraser, setEraser] = useState<EraserSetting>({ mode: 'pixel', size: DEFAULT_ERASER_SIZE });
   const [pen, setPen] = useState<PenSetting>({ width: 3, opacity: 1 });
   const { strokes, canUndo, canRedo, erase, add, change, undo, redo, clear } = useStrokes();
+
+  const insets = useSafeAreaInsets();
+  const [query, setQuery] = useState('');
+  const search = useSearch(strokes, query);
+
+  const { height } = useWindowDimensions();
+  const scrollY = useSharedValue(0);
+  // Shows the first match, once per query so writing with a search open doesn't scroll away.
+  const shownQuery = useRef('');
+  const firstMatch = search.matches.at(0)?.[1];
+  useEffect(() => {
+    if (query === '') {
+      shownQuery.current = '';
+    } else if (firstMatch !== undefined && shownQuery.current !== query) {
+      shownQuery.current = query;
+      const lowest = (pagesFor(strokes, height) - 1) * height;
+      scrollY.set(withTiming(Math.max(0, Math.min(lowest, firstMatch - height / 3))));
+    }
+  }, [query, firstMatch, strokes, height, scrollY]);
 
   // Counts the steps while the popup is open, so each one restarts its timer. 0 is closed.
   const [historySteps, setHistorySteps] = useState(0);
@@ -74,13 +98,9 @@ export function NotesScreen() {
     }
   };
 
-  const handleSearch = (_query: string) => {
-    // TODO: filter notes by the query.
-  };
-
   return (
     <ThemedView style={styles.container}>
-      <NoteCanvas strokes={strokes} pen={pen} onStrokeEnd={(path) => add({ ...pen, path })} onErase={erase}
+      <NoteCanvas scrollY={scrollY} strokes={strokes} matches={search.matches} pen={pen} onStrokeEnd={(path) => add({ ...pen, path })} onErase={erase}
         eraser={isErasing ? activeEraser : null}
         isLasso={isLasso}
         selection={lasso.selection}
@@ -101,9 +121,14 @@ export function NotesScreen() {
         isMarkupActive={showTools}
         onAction={handleAction}
         onShare={(anchor) => shareNote(strokes, anchor)}
-        onSearch={handleSearch}
+        onSearch={setQuery}
       />
-      {lasso.menu && !showText && <LassoMenu {...lasso.menu} style={lasso.style} setStyle={lasso.setStyle} />}
+      {search.message !== '' && historySteps === 0 && (
+        <ThemedText style={[styles.searchMessage, { top: insets.top + TOOLBAR_HEIGHT + Spacing.three }]}>
+          {search.message}
+        </ThemedText>
+      )}
+      {lasso.menu && !showText && <LassoMenu {...lasso.menu} scrollY={scrollY} style={lasso.style} setStyle={lasso.setStyle} />}
       {historySteps > 0 && (canUndo || canRedo) && (
         <HistoryPopup
           canUndo={canUndo}
@@ -131,5 +156,10 @@ export function NotesScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  searchMessage: {
+    position: 'absolute',
+    alignSelf: 'center',
+    pointerEvents: 'none',
   },
 });

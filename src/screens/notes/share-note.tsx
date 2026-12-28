@@ -5,6 +5,8 @@ import { Alert, Dimensions, PixelRatio, Share } from 'react-native';
 import { inkBounds } from '@/screens/notes/stroke-geometry';
 import { Strokes, type Stroke } from '@/screens/notes/strokes';
 
+const MAX_IMAGE_SIZE = 16000;
+
 export async function renderNote(
   strokes: Stroke[],
   cropToInk = false,
@@ -18,8 +20,11 @@ export async function renderNote(
   if (cropToInk && strokes.length) {
     // Keep short notes large enough to select in the Live Text preview.
     ({ left, top, right, bottom } = inkBounds(strokes, 24));
+  } else {
+    bottom = Math.max(bottom, inkBounds(strokes, 24).bottom);
   }
-  const scale = PixelRatio.get();
+  // Longer images don't fit in a GPU texture, so a very long note is drawn smaller.
+  const scale = Math.min(PixelRatio.get(), MAX_IMAGE_SIZE / Math.max(right - left, bottom - top));
   const image = await drawAsImage(
     <Group transform={[{ scale }]}>
       <Fill color={colors.background} />

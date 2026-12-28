@@ -1,5 +1,5 @@
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { cubicBezier, FadeIn, useReducedMotion, ZoomIn, ZoomOut } from 'react-native-reanimated';
@@ -45,6 +45,7 @@ const PANEL_LENGTH = BUTTON * (TOOLS.length + 2) + (THICKNESS - BUTTON);
 const PANEL_PADDING = (THICKNESS - BUTTON) / 2;
 /** Where the color button starts, right after the tools. */
 const COLOR_OFFSET = PANEL_PADDING + BUTTON * TOOLS.length;
+const ZOOM_DURATION = 200;
 const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
 /** Height of the toolbar below the status bar. The button rests under it; the panel may cover it. */
 export const TOOLBAR_HEIGHT = 56;
@@ -121,6 +122,13 @@ function DraggableTools({
   const [openOptions, setOpenOptions] = useState<ToolId | 'color' | null>(null);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
 
+  // A Skia canvas that mounts while the button zooms in stays blank, so the pen waits for it.
+  const [hasZoomedIn, setHasZoomedIn] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setHasZoomedIn(true), ZOOM_DURATION + 50);
+    return () => clearTimeout(timer);
+  }, []);
+
   const near = THICKNESS / 2;
   const nearClosed = CLOSED / 2;
   const belowToolbar = TOOLBAR_HEIGHT + Spacing.three + nearClosed;
@@ -178,7 +186,7 @@ function DraggableTools({
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View style={[styles.draggable, animatedStyle]}>
-        <Animated.View entering={ZoomIn.duration(200)} exiting={ZoomOut.duration(150)}>
+        <Animated.View entering={ZoomIn.duration(ZOOM_DURATION)} exiting={ZoomOut.duration(150)}>
           <Animated.View style={[size, transition, styles.resizing]}>
             <GlassSurface style={styles.surface}>
               <View style={styles.clip}>
@@ -186,6 +194,8 @@ function DraggableTools({
                   aria-hidden={!isOpen}
                   style={[
                     styles.layer,
+                    // Mostly solid, so writing behind the glass doesn't distract from the tools.
+                    { backgroundColor: `${theme.backgroundElement}CC` },
                     !isVertical && styles.horizontal,
                     transition,
                     styles.fading,
@@ -249,7 +259,7 @@ function DraggableTools({
                     onPress={() => moveTo(OPENS_AT[spot] ?? spot)}
                     style={styles.closed}>
                     {tool === 'pen' ? (
-                      <PenIcon {...pen} color={pen.color ?? theme.text} />
+                      hasZoomedIn && <PenIcon {...pen} color={pen.color ?? theme.text} />
                     ) : (
                       <SymbolView
                         name={TOOLS.find(({ id }) => id === tool)!.icon}

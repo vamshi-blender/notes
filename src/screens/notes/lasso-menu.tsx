@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions } from 'react-native';
+import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Spacing } from '@/constants/theme';
@@ -14,7 +15,9 @@ const WIDTH = 330;
 const GAP = Spacing.two;
 
 type LassoMenuProps = {
+  /** Where the selection is on the page. */
   box: Box;
+  scrollY: SharedValue<number>;
   actions: Action[];
   /** The selected ink's style. Without a selection there's nothing to style. */
   style: PenSetting | null;
@@ -22,20 +25,23 @@ type LassoMenuProps = {
 };
 
 /** Actions above the selection, or below it when there's no room above. */
-export function LassoMenu({ box, actions, style, setStyle }: LassoMenuProps) {
+export function LassoMenu({ box, scrollY, actions, style, setStyle }: LassoMenuProps) {
   const [isStyling, setIsStyling] = useState(false);
   const insets = useSafeAreaInsets();
   const page = useWindowDimensions();
 
   const center = (box.left + box.right) / 2;
   const left = Math.max(GAP, Math.min(page.width - WIDTH - GAP, center - WIDTH / 2));
-  const above = box.top - ACTION_POPUP_HEIGHT - GAP;
+  const highest = insets.top + TOOLBAR_HEIGHT;
   const lowest = page.height - insets.bottom - ACTION_POPUP_HEIGHT - GAP;
-  const top =
-    above >= insets.top + TOOLBAR_HEIGHT ? Math.min(above, lowest) : Math.min(box.bottom + GAP, lowest);
+  const position = useAnimatedStyle(() => {
+    const above = box.top - scrollY.get() - ACTION_POPUP_HEIGHT - GAP;
+    const below = box.bottom - scrollY.get() + GAP;
+    return { top: Math.min(above >= highest ? above : below, lowest) };
+  });
 
   return (
-    <View style={[styles.area, { left, top }]}>
+    <Animated.View style={[styles.area, { left }, position]}>
       <ActionPopup actions={actions}>
         {style && (
           <PenPopover
@@ -47,7 +53,7 @@ export function LassoMenu({ box, actions, style, setStyle }: LassoMenuProps) {
           </PenPopover>
         )}
       </ActionPopup>
-    </View>
+    </Animated.View>
   );
 }
 

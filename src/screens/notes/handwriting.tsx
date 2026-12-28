@@ -2,12 +2,13 @@ import type { SkPath } from '@shopify/react-native-skia';
 import { requireOptionalNativeModule } from 'expo';
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Button, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Button, Modal, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { findMatches, readInk, type InkText } from './search-ink';
 import { renderNote } from './share-note';
 import type { Stroke } from './strokes';
 
@@ -25,6 +26,56 @@ function pencilSamples(path: SkPath) {
     }
   }
   return line;
+}
+
+/** Finds the text in the ink. Each match is [x, y, width, height] on the page. */
+export function useSearch(strokes: Stroke[], text: string) {
+  const isSearching = text.trim() !== '';
+  // Without lines, the ink couldn't be read.
+  const [read, setRead] = useState<{ strokes: Stroke[]; lines?: InkText[] }>();
+
+  useEffect(() => {
+    if (!isSearching) {
+      return;
+    }
+    let active = true;
+    // Wait for a pause in writing. Typing doesn't read the ink again.
+    const timer = setTimeout(async () => {
+      let lines: InkText[] | undefined;
+      try {
+        lines = await readInk(strokes.map(({ path }) => pencilSamples(path)));
+      } catch (error) {
+        console.warn('Could not search the note', error);
+      }
+      if (active) {
+        setRead({ strokes, lines });
+      }
+    }, 500);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [strokes, isSearching]);
+
+  // Matches for older ink would be in the wrong place.
+  const current = read?.strokes === strokes ? read : undefined;
+  const matches = current?.lines ? findMatches(current.lines, text) : [];
+  let message = '';
+  if (isSearching && !current) {
+    message = 'Searching…';
+  } else if (isSearching && !current?.lines) {
+    message = 'Couldn’t search. Check your connection.';
+  } else if (isSearching) {
+    message = matches.length === 0 ? 'No matches' : matches.length === 1 ? '1 match' : `${matches.length} matches`;
+  }
+
+  useEffect(() => {
+    if (message) {
+      AccessibilityInfo.announceForAccessibility(message);
+    }
+  }, [message]);
+
+  return { matches, message };
 }
 
 type SelectionImage = {
